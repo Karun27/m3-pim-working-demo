@@ -1,0 +1,7 @@
+{
+  "sourceSystem": "M3",
+  "loadType": "DELTA",
+  "extractDate": "2026-05-27",
+  "expectedProductCount": 2,
+  "expectedPricingCount": 2
+}
