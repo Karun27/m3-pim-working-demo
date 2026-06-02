@@ -3,15 +3,13 @@ package com.momentec.m3pim.service;
 import com.momentec.m3pim.entity.*;
 import com.momentec.m3pim.model.*;
 import com.momentec.m3pim.repository.*;
-import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
-import java.math.BigDecimal;
 import java.time.Instant;
-import java.time.format.DateTimeFormatter;
 import java.util.List;
-import java.util.UUID;
 
 @Service
 public class M3ProductPricingService {
@@ -20,161 +18,112 @@ public class M3ProductPricingService {
     private final InboundProductRepository productRepository;
     private final InboundPriceRepository priceRepository;
     private final InboundErrorRepository errorRepository;
+    private final BatchProcessorService batchProcessor;
 
     public M3ProductPricingService(
             BatchRepository batchRepository,
             InboundProductRepository productRepository,
             InboundPriceRepository priceRepository,
-            InboundErrorRepository errorRepository
+            InboundErrorRepository errorRepository,
+            BatchProcessorService batchProcessor
     ) {
         this.batchRepository = batchRepository;
         this.productRepository = productRepository;
         this.priceRepository = priceRepository;
         this.errorRepository = errorRepository;
-    }
-
-    @Transactional
-    public CreateBatchResponse createBatch(CreateBatchRequest request) {
-        String batchId = "M3-PIM-" + request.extractDate().format(DateTimeFormatter.BASIC_ISO_DATE) + "-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
-
-        BatchEntity batch = new BatchEntity(
-                batchId,
-                request.sourceSystem(),
-                request.loadType(),
-                request.expectedProductCount(),
-                request.expectedPricingCount()
-        );
-
-        batchRepository.save(batch);
-
-        return new CreateBatchResponse(
-                batchId,
-                batch.getStatus(),
-                5000,
-                "/api/v1/m3/product-pricing/batches/" + batchId + "/chunks",
-                "/api/v1/m3/product-pricing/batches/" + batchId + "/submit"
-        );
+        this.batchProcessor = batchProcessor;
     }
 
     @Transactional
     public ChunkAcceptedResponse acceptChunk(String batchId, ProductPricingChunkRequest request) {
-        BatchEntity batch = batchRepository.findById(batchId)
-                .orElseThrow(() -> new IllegalArgumentException("Batch not found: " + batchId));
+        BatchEntity batch = batchRepository.findById(batchId).orElse(null);
+
+        if (batch == null) {
+            // First chunk for this batchId — auto-create the batch session
+            if (request.chunkNumber() != 1) {
+                throw new IllegalArgumentException(
+                        "Batch '" + batchId + "' does not exist. The first chunk sent must have chunkNumber = 1.");
+            }
+            batch = new BatchEntity(
+                    batchId,
+                    request.sourceSystem(),
+                    request.loadType(),
+                    request.extractDate(),
+                    null,
+                    null
+            );
+            batchRepository.save(batch);
+        }
 
         if (!"CREATED".equals(batch.getStatus()) && !"RECEIVING".equals(batch.getStatus())) {
-            throw new IllegalStateException("Batch is not accepting chunks. Current status: " + batch.getStatus());
+            throw new IllegalStateException(
+                    "Batch '" + batchId + "' is no longer accepting chunks. Current status: " + batch.getStatus());
         }
 
-        int pricingCount = 0;
+        if (batch.hasReceivedChunk(request.chunkNumber())) {
+            throw new IllegalStateException(
+                    "Chunk " + request.chunkNumber() + " was already received for batch '" + batchId
+                            + "'. Do not resubmit a chunk that returned 202.");
+        }
 
-        for (ProductItemPayload item : request.items()) {
-            InboundProductEntity product = mapProduct(batchId, request.chunkNumber(), item);
-            productRepository.save(product);
-
-            if (item.pricing() != null) {
-                for (PricingPayload pricePayload : item.pricing()) {
-                    InboundPriceEntity price = mapPrice(batchId, request.chunkNumber(), pricePayload);
-                    priceRepository.save(price);
-                    pricingCount++;
-                }
+        List<InboundProductEntity> products = new java.util.ArrayList<>();
+        if (request.product() != null) {
+            for (ProductItemPayload item : request.product()) {
+                products.add(mapProduct(batchId, request.chunkNumber(), item));
             }
         }
+        productRepository.saveAll(products);
+
+        List<InboundPriceEntity> prices = new java.util.ArrayList<>();
+        if (request.pricing() != null) {
+            for (PricingPayload p : request.pricing()) {
+                prices.add(mapPrice(batchId, request.chunkNumber(), p));
+            }
+        }
+        priceRepository.saveAll(prices);
+
+        int pricingCount = prices.size();
 
         batch.setStatus("RECEIVING");
         batch.setTotalChunks(request.totalChunks());
-        batch.setChunksReceived(batch.getChunksReceived() + 1);
-        batch.setReceivedCount(batch.getReceivedCount() + request.items().size() + pricingCount);
+        batch.markChunkReceived(request.chunkNumber());
+        int productCount = (request.product() != null) ? request.product().size() : 0;
+        batch.setReceivedCount(batch.getReceivedCount() + productCount + pricingCount);
         batchRepository.save(batch);
+
+        boolean isLastChunk = batch.getChunksReceived().equals(request.totalChunks());
+        String batchStatus = batch.getStatus();
+        String message = "Chunk " + request.chunkNumber() + " of " + request.totalChunks() + " accepted.";
+
+        if (isLastChunk) {
+            batch.setStatus("QUEUED_FOR_PROCESSING");
+            batch.setSubmittedAt(Instant.now());
+            batchRepository.save(batch);
+            batchStatus = "QUEUED_FOR_PROCESSING";
+            message += " All chunks received — processing started automatically.";
+
+            // Defer async trigger until AFTER this transaction commits.
+            // Without this, the worker thread starts before the batch row is
+            // visible in the DB and hits NoSuchElementException on findById.
+            final String batchIdToProcess = batchId;
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    batchProcessor.processBatchAsync(batchIdToProcess);
+                }
+            });
+        }
 
         return new ChunkAcceptedResponse(
                 batchId,
                 request.chunkNumber(),
+                request.totalChunks(),
                 "ACCEPTED",
-                request.items().size(),
-                pricingCount
+                productCount,
+                pricingCount,
+                batchStatus,
+                message
         );
-    }
-
-    @Transactional
-    public SubmitBatchResponse submitBatch(String batchId) {
-        BatchEntity batch = batchRepository.findById(batchId)
-                .orElseThrow(() -> new IllegalArgumentException("Batch not found: " + batchId));
-
-        if (batch.getChunksReceived() == 0) {
-            throw new IllegalStateException("Cannot submit batch without chunks.");
-        }
-
-        batch.setStatus("QUEUED_FOR_PROCESSING");
-        batch.setSubmittedAt(Instant.now());
-        batchRepository.save(batch);
-
-        processBatchAsync(batchId);
-
-        return new SubmitBatchResponse(batchId, "QUEUED_FOR_PROCESSING", "Batch submitted and async processing started.");
-    }
-
-    @Async("m3PimExecutor")
-    @Transactional
-    public void processBatchAsync(String batchId) {
-        BatchEntity batch = batchRepository.findById(batchId).orElseThrow();
-        batch.setStatus("PROCESSING");
-        batch.setStartedAt(Instant.now());
-        batchRepository.save(batch);
-
-        int processed = 0;
-        int failed = 0;
-
-        List<InboundProductEntity> products = productRepository.findByBatchIdAndRecordStatus(batchId, "RECEIVED");
-        for (InboundProductEntity product : products) {
-            String error = validateProduct(product);
-            if (error == null) {
-                product.setRecordStatus("PROCESSED");
-                processed++;
-            } else {
-                product.setRecordStatus("FAILED");
-                product.setErrorMessage(error);
-                errorRepository.save(new InboundErrorEntity(
-                        batchId,
-                        product.getChunkNumber(),
-                        product.getProductSku(),
-                        "PRODUCT",
-                        "PRODUCT_VALIDATION_FAILED",
-                        error,
-                        "product_sku/Product_Style/Product_Color_Code/Product_Size"
-                ));
-                failed++;
-            }
-            productRepository.save(product);
-        }
-
-        List<InboundPriceEntity> prices = priceRepository.findByBatchIdAndRecordStatus(batchId, "RECEIVED");
-        for (InboundPriceEntity price : prices) {
-            String error = validatePrice(price);
-            if (error == null) {
-                price.setRecordStatus("PROCESSED");
-                processed++;
-            } else {
-                price.setRecordStatus("FAILED");
-                price.setErrorMessage(error);
-                errorRepository.save(new InboundErrorEntity(
-                        batchId,
-                        price.getChunkNumber(),
-                        price.getPriceItemNumber(),
-                        "PRICE",
-                        "PRICE_VALIDATION_FAILED",
-                        error,
-                        "SALES_PRICE_USD/MSRP_USD/PRICE_ITEM_NUMBER"
-                ));
-                failed++;
-            }
-            priceRepository.save(price);
-        }
-
-        batch.setProcessedCount(processed);
-        batch.setFailedCount(failed);
-        batch.setCompletedAt(Instant.now());
-        batch.setStatus(failed > 0 ? "COMPLETED_WITH_ERRORS" : "COMPLETED");
-        batchRepository.save(batch);
     }
 
     @Transactional(readOnly = true)
@@ -199,113 +148,93 @@ public class M3ProductPricingService {
 
     @Transactional(readOnly = true)
     public List<ErrorResponse> getErrors(String batchId) {
+        batchRepository.findById(batchId)
+                .orElseThrow(() -> new IllegalArgumentException("Batch not found: " + batchId));
+
         return errorRepository.findByBatchIdOrderByCreatedAtDesc(batchId)
                 .stream()
-                .map(error -> new ErrorResponse(
-                        error.getRecordIdentifier(),
-                        error.getRecordType(),
-                        error.getErrorCode(),
-                        error.getErrorMessage(),
-                        error.getFieldName(),
-                        error.getReprocessAllowed(),
-                        error.getCreatedAt()
+                .map(e -> new ErrorResponse(
+                        e.getRecordIdentifier(),
+                        e.getRecordType(),
+                        e.getErrorCode(),
+                        e.getErrorMessage(),
+                        e.getFieldName(),
+                        e.getReprocessAllowed(),
+                        e.getCreatedAt()
                 ))
                 .toList();
     }
 
-    private String validateProduct(InboundProductEntity product) {
-        if (isBlank(product.getProductSku())) return "product_sku is required.";
-        if (isBlank(product.getProductStyle())) return "Product_Style is required.";
-        if (isBlank(product.getProductColorCode())) return "Product_Color_Code is required.";
-        if (isBlank(product.getProductSize())) return "Product_Size is required.";
-        return null;
-    }
-
-    private String validatePrice(InboundPriceEntity price) {
-        if (isBlank(price.getPriceItemNumber())) return "PRICE_ITEM_NUMBER is required.";
-        if (price.getSalesPriceUsd() != null && price.getSalesPriceUsd().compareTo(BigDecimal.ZERO) < 0) {
-            return "SALES_PRICE_USD cannot be negative.";
-        }
-        if (price.getMsrpUsd() != null && price.getMsrpUsd().compareTo(BigDecimal.ZERO) < 0) {
-            return "MSRP_USD cannot be negative.";
-        }
-        return null;
-    }
-
-    private boolean isBlank(String value) {
-        return value == null || value.trim().isEmpty();
-    }
-
     private InboundProductEntity mapProduct(String batchId, Integer chunkNumber, ProductItemPayload item) {
-        InboundProductEntity entity = new InboundProductEntity();
-        entity.setBatchId(batchId);
-        entity.setChunkNumber(chunkNumber);
-        entity.setRecordStatus("RECEIVED");
-        entity.setExtractBucket(item.extractBucket());
-        entity.setProductStyle(item.productStyle());
-        entity.setMmitds(item.mmitds());
-        entity.setMmfuds(item.mmfuds());
-        entity.setProductSku(item.productSku());
-        entity.setProductUpc(item.productUpc());
-        entity.setProductColorCode(item.productColorCode());
-        entity.setSkuColor(item.skuColor());
-        entity.setProductSize(item.productSize());
-        entity.setBrandCode(item.brandCode());
-        entity.setBrandDesc(item.brandDesc());
-        entity.setSbu(item.sbu());
-        entity.setSbuDesc(item.sbuDesc());
-        entity.setProductCategory(item.productCategory());
-        entity.setProductType(item.productType());
-        entity.setProductTypeDesc(item.productTypeDesc());
-        entity.setProductGroup(item.productGroup());
-        entity.setProductGroupDesc(item.productGroupDesc());
-        entity.setProductItemGroup(item.productItemGroup());
-        entity.setProductItemGroupDesc(item.productItemGroupDesc());
-        entity.setProductGenderCode(item.productGenderCode());
-        entity.setProductCurrentStatusCd(item.productCurrentStatusCd());
-        entity.setProductVolume(item.productVolume());
-        entity.setProductNetWeight(item.productNetWeight());
-        entity.setProductBoxSizeNumber(item.productBoxSizeNumber());
-        entity.setProductCaseQuantity(item.productCaseQuantity());
-        entity.setProductDiscountGroup(item.productDiscountGroup());
-        entity.setProductTaxCode(item.productTaxCode());
-        entity.setProductWebExclude(item.productWebExclude());
-        entity.setProductCountryOfOrigin(item.productCountryOfOrigin());
-        entity.setProductCurrVintage(item.productCurrVintage());
-        entity.setProductFirstSaleDate(item.productFirstSaleDate());
-        entity.setUnitsSold(item.unitsSold());
-        entity.setBasicColor(item.basicColor());
-        entity.setPimProductFlag(item.pimProductFlag());
-        entity.setProductColorLongDesc(item.productColorLongDesc());
-        entity.setStyleCloseoutDate(item.styleCloseoutDate());
-        entity.setStyleMmstat(item.styleMmstat());
-        entity.setSkuCloseoutDate(item.skuCloseoutDate());
-        return entity;
+        InboundProductEntity e = new InboundProductEntity();
+        e.setBatchId(batchId);
+        e.setChunkNumber(chunkNumber);
+        e.setRecordStatus("RECEIVED");
+        e.setExtractBucket(item.extractBucket());
+        e.setProductStyle(item.productStyle());
+        e.setMmitds(item.mmitds());
+        e.setMmfuds(item.mmfuds());
+        e.setProductSku(item.productSku());
+        e.setProductUpc(item.productUpc());
+        e.setProductColorCode(item.productColorCode());
+        e.setSkuColor(item.skuColor());
+        e.setProductSize(item.productSize());
+        e.setBrandCode(item.brandCode());
+        e.setBrandDesc(item.brandDesc());
+        e.setSbu(item.sbu());
+        e.setSbuDesc(item.sbuDesc());
+        e.setProductCategory(item.productCategory());
+        e.setProductType(item.productType());
+        e.setProductTypeDesc(item.productTypeDesc());
+        e.setProductGroup(item.productGroup());
+        e.setProductGroupDesc(item.productGroupDesc());
+        e.setProductItemGroup(item.productItemGroup());
+        e.setProductItemGroupDesc(item.productItemGroupDesc());
+        e.setProductGenderCode(item.productGenderCode());
+        e.setProductCurrentStatusCd(item.productCurrentStatusCd());
+        e.setProductVolume(item.productVolume());
+        e.setProductNetWeight(item.productNetWeight());
+        e.setProductBoxSizeNumber(item.productBoxSizeNumber());
+        e.setProductCaseQuantity(item.productCaseQuantity());
+        e.setProductDiscountGroup(item.productDiscountGroup());
+        e.setProductTaxCode(item.productTaxCode());
+        e.setProductWebExclude(item.productWebExclude());
+        e.setProductCountryOfOrigin(item.productCountryOfOrigin());
+        e.setProductCurrVintage(item.productCurrVintage());
+        e.setProductFirstSaleDate(item.productFirstSaleDate());
+        e.setUnitsSold(item.unitsSold());
+        e.setBasicColor(item.basicColor());
+        e.setPimProductFlag(item.pimProductFlag());
+        e.setProductColorLongDesc(item.productColorLongDesc());
+        e.setStyleCloseoutDate(item.styleCloseoutDate());
+        e.setStyleMmstat(item.styleMmstat());
+        e.setSkuCloseoutDate(item.skuCloseoutDate());
+        return e;
     }
 
-    private InboundPriceEntity mapPrice(String batchId, Integer chunkNumber, PricingPayload payload) {
-        InboundPriceEntity entity = new InboundPriceEntity();
-        entity.setBatchId(batchId);
-        entity.setChunkNumber(chunkNumber);
-        entity.setRecordStatus("RECEIVED");
-        entity.setPriceItemNumber(payload.priceItemNumber());
-        entity.setProductStyle(payload.productStyle());
-        entity.setProductColorCode(payload.productColorCode());
-        entity.setSkuColor(payload.skuColor());
-        entity.setProductSize(payload.productSize());
-        entity.setLevel(payload.level());
-        entity.setBeginEffDt(payload.beginEffDt());
-        entity.setEndEffDate(payload.endEffDate());
-        entity.setPriceList(payload.priceList());
-        entity.setPriceListName(payload.priceListName());
-        entity.setPriceListDesc(payload.priceListDesc());
-        entity.setSalesPriceUsd(payload.salesPriceUsd());
-        entity.setMsrpUsd(payload.msrpUsd());
-        entity.setSalesPriceCad(payload.salesPriceCad());
-        entity.setMsrpCad(payload.msrpCad());
-        entity.setLatestPrice(payload.latestPrice());
-        entity.setMsrpSkuUsd(payload.msrpSkuUsd());
-        entity.setMsrpSkuCad(payload.msrpSkuCad());
-        return entity;
+    private InboundPriceEntity mapPrice(String batchId, Integer chunkNumber, PricingPayload p) {
+        InboundPriceEntity e = new InboundPriceEntity();
+        e.setBatchId(batchId);
+        e.setChunkNumber(chunkNumber);
+        e.setRecordStatus("RECEIVED");
+        e.setPriceItemNumber(p.priceItemNumber());
+        e.setProductStyle(p.productStyle());
+        e.setProductColorCode(p.productColorCode());
+        e.setSkuColor(p.skuColor());
+        e.setProductSize(p.productSize());
+        e.setLevel(p.level());
+        e.setBeginEffDt(p.beginEffDt());
+        e.setEndEffDate(p.endEffDate());
+        e.setPriceList(p.priceList());
+        e.setPriceListName(p.priceListName());
+        e.setPriceListDesc(p.priceListDesc());
+        e.setSalesPriceUsd(p.salesPriceUsd());
+        e.setMsrpUsd(p.msrpUsd());
+        e.setSalesPriceCad(p.salesPriceCad());
+        e.setMsrpCad(p.msrpCad());
+        e.setLatestPrice(p.latestPrice());
+        e.setMsrpSkuUsd(p.msrpSkuUsd());
+        e.setMsrpSkuCad(p.msrpSkuCad());
+        return e;
     }
 }

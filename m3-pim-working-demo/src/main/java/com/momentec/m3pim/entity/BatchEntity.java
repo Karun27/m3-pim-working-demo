@@ -2,6 +2,11 @@ package com.momentec.m3pim.entity;
 
 import jakarta.persistence.*;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 @Entity
 @Table(name = "M3_INBOUND_BATCH")
@@ -12,6 +17,7 @@ public class BatchEntity {
 
     private String sourceSystem;
     private String loadType;
+    private LocalDate extractDate;
     private String status;
     private Integer expectedProductCount;
     private Integer expectedPricingCount;
@@ -20,6 +26,11 @@ public class BatchEntity {
     private Integer receivedCount;
     private Integer processedCount;
     private Integer failedCount;
+
+    /** Comma-separated list of chunk numbers already received; used for duplicate-chunk detection. */
+    @Column(length = 2000)
+    private String receivedChunkNumbers;
+
     private Instant createdAt;
     private Instant submittedAt;
     private Instant startedAt;
@@ -28,10 +39,12 @@ public class BatchEntity {
     public BatchEntity() {
     }
 
-    public BatchEntity(String batchId, String sourceSystem, String loadType, Integer expectedProductCount, Integer expectedPricingCount) {
+    public BatchEntity(String batchId, String sourceSystem, String loadType, LocalDate extractDate,
+                       Integer expectedProductCount, Integer expectedPricingCount) {
         this.batchId = batchId;
         this.sourceSystem = sourceSystem;
         this.loadType = loadType;
+        this.extractDate = extractDate;
         this.expectedProductCount = expectedProductCount;
         this.expectedPricingCount = expectedPricingCount;
         this.status = "CREATED";
@@ -40,7 +53,25 @@ public class BatchEntity {
         this.receivedCount = 0;
         this.processedCount = 0;
         this.failedCount = 0;
+        this.receivedChunkNumbers = "";
         this.createdAt = Instant.now();
+    }
+
+    public boolean hasReceivedChunk(Integer chunkNumber) {
+        if (receivedChunkNumbers == null || receivedChunkNumbers.isBlank()) return false;
+        return Arrays.stream(receivedChunkNumbers.split(","))
+                .map(String::trim)
+                .anyMatch(n -> n.equals(String.valueOf(chunkNumber)));
+    }
+
+    public void markChunkReceived(Integer chunkNumber) {
+        Set<String> existing = new HashSet<>();
+        if (receivedChunkNumbers != null && !receivedChunkNumbers.isBlank()) {
+            existing.addAll(Arrays.asList(receivedChunkNumbers.split(",")));
+        }
+        existing.add(String.valueOf(chunkNumber));
+        receivedChunkNumbers = String.join(",", existing);
+        this.chunksReceived = existing.size();
     }
 
     public String getBatchId() { return batchId; }
@@ -49,6 +80,8 @@ public class BatchEntity {
     public void setSourceSystem(String sourceSystem) { this.sourceSystem = sourceSystem; }
     public String getLoadType() { return loadType; }
     public void setLoadType(String loadType) { this.loadType = loadType; }
+    public LocalDate getExtractDate() { return extractDate; }
+    public void setExtractDate(LocalDate extractDate) { this.extractDate = extractDate; }
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }
     public Integer getExpectedProductCount() { return expectedProductCount; }
@@ -65,6 +98,8 @@ public class BatchEntity {
     public void setProcessedCount(Integer processedCount) { this.processedCount = processedCount; }
     public Integer getFailedCount() { return failedCount; }
     public void setFailedCount(Integer failedCount) { this.failedCount = failedCount; }
+    public String getReceivedChunkNumbers() { return receivedChunkNumbers; }
+    public void setReceivedChunkNumbers(String receivedChunkNumbers) { this.receivedChunkNumbers = receivedChunkNumbers; }
     public Instant getCreatedAt() { return createdAt; }
     public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }
     public Instant getSubmittedAt() { return submittedAt; }

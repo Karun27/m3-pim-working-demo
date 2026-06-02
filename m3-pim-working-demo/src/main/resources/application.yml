@@ -1,9 +1,16 @@
 server:
   port: 8080
+  tomcat:
+    max-http-form-post-size: 50MB
+    max-swallow-size: 50MB
 
 spring:
   application:
     name: m3-pim-working-demo
+  servlet:
+    multipart:
+      max-request-size: 50MB
+      max-file-size: 50MB
   datasource:
     url: jdbc:h2:mem:m3pimdb;MODE=DB2;DATABASE_TO_UPPER=false;DB_CLOSE_DELAY=-1
     username: sa
@@ -20,6 +27,10 @@ spring:
     properties:
       hibernate:
         format_sql: true
+        jdbc:
+          batch_size: 100
+        order_inserts: true
+        order_updates: true
 
 springdoc:
   swagger-ui:

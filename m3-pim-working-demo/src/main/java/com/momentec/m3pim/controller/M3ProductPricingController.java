@@ -9,7 +9,7 @@ import org.springframework.web.bind.annotation.*;
 import java.util.List;
 
 @RestController
-@RequestMapping("/api/v1/m3/product-pricing")
+@RequestMapping("/api/v1/m3/batches")
 public class M3ProductPricingController {
 
     private final M3ProductPricingService service;
@@ -18,12 +18,14 @@ public class M3ProductPricingController {
         this.service = service;
     }
 
-    @PostMapping("/batches")
-    public ResponseEntity<CreateBatchResponse> createBatch(@RequestBody @Valid CreateBatchRequest request) {
-        return ResponseEntity.accepted().body(service.createBatch(request));
-    }
-
-    @PostMapping("/batches/{batchId}/chunks")
+    /**
+     * Send a chunk of product + pricing records for a given batch.
+     *
+     * The batch is auto-created on the first chunk received for a given batchId.
+     * Processing is auto-triggered when the last chunk arrives (chunkNumber == totalChunks).
+     * Sending the same chunkNumber twice returns 409 Conflict.
+     */
+    @PostMapping("/{batchId}/chunks")
     public ResponseEntity<ChunkAcceptedResponse> sendChunk(
             @PathVariable("batchId") String batchId,
             @RequestBody @Valid ProductPricingChunkRequest request
@@ -31,21 +33,14 @@ public class M3ProductPricingController {
         return ResponseEntity.accepted().body(service.acceptChunk(batchId, request));
     }
 
-    @PostMapping("/batches/{batchId}/submit")
-    public ResponseEntity<SubmitBatchResponse> submitBatch(
-            @PathVariable("batchId") String batchId
-    ) {
-        return ResponseEntity.accepted().body(service.submitBatch(batchId));
-    }
-
-    @GetMapping("/batches/{batchId}/status")
+    @GetMapping("/{batchId}/status")
     public ResponseEntity<BatchStatusResponse> getStatus(
             @PathVariable("batchId") String batchId
     ) {
         return ResponseEntity.ok(service.getStatus(batchId));
     }
 
-    @GetMapping("/batches/{batchId}/errors")
+    @GetMapping("/{batchId}/errors")
     public ResponseEntity<List<ErrorResponse>> getErrors(
             @PathVariable("batchId") String batchId
     ) {

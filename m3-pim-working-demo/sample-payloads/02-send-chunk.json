@@ -1,7 +1,10 @@
 {
+  "sourceSystem": "M3",
+  "loadType": "PRODUCT_PRICING",
+  "extractDate": "2025-06-01",
   "chunkNumber": 1,
   "totalChunks": 1,
-  "items": [
+  "product": [
     {
       "extract_bucket": "FULL EXTRACT ACTIVE SKUS SOLD SINCE 2015",
       "Product_Style": 790,
@@ -43,28 +46,6 @@
       "STYLE_MMSTAT": 40,
       "sku_closeout_date": "",
       "product_gtin": 784371000000
-      "pricing": [
-        {
-          "PRICE_ITEM_NUMBER": "790.005.S",
-          "Product_Style": 790,
-          "Product_Color_Code": "B005",
-          "SKU_COLOR": 5,
-          "Product_Size": "S",
-          "LEVEL": "SKU Level",
-          "BEGIN_EFF_DT": 20250929,
-          "END_EFF_DATE": 20261227,
-          "PRICE_LIST": "M1",
-          "PRICE_LIST_NAME": "MOMENTEC USD 25",
-          "PRICE_LIST_DESC": "MOMENTEC PRICE LIST",
-          "SALES_PRICE_USD": 3.95,
-          "MSRP_USD": 7.9,
-          "SALES_PRICE_CAD": 6.5,
-          "MSRP_CAD": 13,
-          "LATEST_PRICE": 1,
-          "MSRP_SKU_USD": 7.9,
-          "MSRP_SKU_CAD": 13
-        }
-      ]
     },
     {
       "extract_bucket": "FULL EXTRACT ACTIVE SKUS SOLD SINCE 2015",
@@ -106,29 +87,49 @@
       "style_closeout_date": "",
       "STYLE_MMSTAT": 40,
       "sku_closeout_date": "",
-      "product_gtin": 784371000000,
-      "pricing": [
-        {
-          "PRICE_ITEM_NUMBER": "790.005.M",
-          "Product_Style": 790,
-          "Product_Color_Code": "B005",
-          "SKU_COLOR": 5,
-          "Product_Size": "M",
-          "LEVEL": "SKU Level",
-          "BEGIN_EFF_DT": 20250929,
-          "END_EFF_DATE": 20261227,
-          "PRICE_LIST": "M1",
-          "PRICE_LIST_NAME": "MOMENTEC USD 25",
-          "PRICE_LIST_DESC": "MOMENTEC PRICE LIST",
-          "SALES_PRICE_USD": 3.95,
-          "MSRP_USD": 7.9,
-          "SALES_PRICE_CAD": 6.5,
-          "MSRP_CAD": 13,
-          "LATEST_PRICE": 1,
-          "MSRP_SKU_USD": 7.9,
-          "MSRP_SKU_CAD": 13
-        }
-      ]
+      "product_gtin": 784371000000
+    }
+  ],
+  "pricing": [
+    {
+      "PRICE_ITEM_NUMBER": "790.005.S",
+      "Product_Style": 790,
+      "Product_Color_Code": "B005",
+      "SKU_COLOR": 5,
+      "Product_Size": "S",
+      "LEVEL": "SKU Level",
+      "BEGIN_EFF_DT": 20250929,
+      "END_EFF_DATE": 20261227,
+      "PRICE_LIST": "M1",
+      "PRICE_LIST_NAME": "MOMENTEC USD 25",
+      "PRICE_LIST_DESC": "MOMENTEC PRICE LIST",
+      "SALES_PRICE_USD": 3.95,
+      "MSRP_USD": 7.9,
+      "SALES_PRICE_CAD": 6.5,
+      "MSRP_CAD": 13,
+      "LATEST_PRICE": 1,
+      "MSRP_SKU_USD": 7.9,
+      "MSRP_SKU_CAD": 13
+    },
+    {
+      "PRICE_ITEM_NUMBER": "790.005.M",
+      "Product_Style": 790,
+      "Product_Color_Code": "B005",
+      "SKU_COLOR": 5,
+      "Product_Size": "M",
+      "LEVEL": "SKU Level",
+      "BEGIN_EFF_DT": 20250929,
+      "END_EFF_DATE": 20261227,
+      "PRICE_LIST": "M1",
+      "PRICE_LIST_NAME": "MOMENTEC USD 25",
+      "PRICE_LIST_DESC": "MOMENTEC PRICE LIST",
+      "SALES_PRICE_USD": 3.95,
+      "MSRP_USD": 7.9,
+      "SALES_PRICE_CAD": 6.5,
+      "MSRP_CAD": 13,
+      "LATEST_PRICE": 1,
+      "MSRP_SKU_USD": 7.9,
+      "MSRP_SKU_CAD": 13
     }
   ]
 }

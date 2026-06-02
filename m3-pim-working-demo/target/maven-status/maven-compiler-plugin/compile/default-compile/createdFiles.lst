@@ -1,5 +1,8 @@
+com\momentec\m3pim\config\JacksonConfig.class
 com\momentec\m3pim\M3PimDemoApplication.class
+com\momentec\m3pim\service\M3ProductPricingService$1.class
 com\momentec\m3pim\entity\InboundProductEntity.class
+com\momentec\m3pim\model\AtLeastOneNonEmpty.class
 com\momentec\m3pim\model\CreateBatchRequest.class
 com\momentec\m3pim\service\M3ProductPricingService.class
 com\momentec\m3pim\model\ProductItemPayload.class
@@ -14,9 +17,12 @@ com\momentec\m3pim\model\ErrorResponse.class
 com\momentec\m3pim\config\AsyncConfig.class
 com\momentec\m3pim\model\CreateBatchResponse.class
 com\momentec\m3pim\repository\InboundProductRepository.class
+com\momentec\m3pim\config\FlexibleLocalDateDeserializer.class
 com\momentec\m3pim\controller\M3DirectController.class
 com\momentec\m3pim\model\BatchStatusResponse.class
+com\momentec\m3pim\service\BatchProcessorService.class
 com\momentec\m3pim\entity\BatchEntity.class
+com\momentec\m3pim\model\AtLeastOneNonEmptyValidator.class
 com\momentec\m3pim\repository\BatchRepository.class
 com\momentec\m3pim\model\PricingPayload.class
 com\momentec\m3pim\repository\InboundPriceRepository.class

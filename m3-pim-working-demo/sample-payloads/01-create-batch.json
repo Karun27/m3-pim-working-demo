@@ -1,7 +1,3 @@
 {
-  "sourceSystem": "M3",
-  "loadType": "DELTA",
-  "extractDate": "2026-05-27",
-  "expectedProductCount": 2,
-  "expectedPricingCount": 2
+  "_note": "This endpoint no longer exists. The batch is auto-created on the first chunk. See 02-send-chunk.json."
 }
